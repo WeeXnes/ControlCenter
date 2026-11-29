@@ -23,6 +23,15 @@ const host = computed(() => state.telemetry[props.nodeId])
 async function act(v: any, action: string) {
   await run(`${v.uuid}:${action}`, () => rpc(props.nodeId, 'vm.action', { uuid: v.uuid, action }))
 }
+const caps = computed(() => state.nodes[props.nodeId]?.capabilities || {})
+const checking = ref(false)
+async function recheck() {
+  checking.value = true
+  try {
+    await rpc(props.nodeId, 'host.info')
+    await rpc(props.nodeId, 'vm.list').catch(() => null)
+  } catch {} finally { checking.value = false }
+}
 function onCreated(uuid: string) {
   creating.value = false
   navigateTo(`/nodes/${props.nodeId}/vms/${uuid}?tab=console`)
@@ -30,7 +39,27 @@ function onCreated(uuid: string) {
 </script>
 
 <template>
-  <div>
+  <div v-if="!caps.libvirt || !caps.root" class="card setup">
+    <div class="row" style="--gap: 12px"><Icon name="vm" :size="20" class="c-vm" /><h3 class="section-title">{{ !caps.root ? 'The daemon is not running as root' : 'libvirt was not found on this node' }}</h3></div>
+    <p class="t2">
+      <template v-if="!caps.root">Managing VMs, services and packages needs root. Run the daemon through its service (<code>sudo controlcenter-daemon join …</code> sets that up), not as a normal user.</template>
+      <template v-else>The daemon manages VMs through <code>virsh</code> on <code>qemu:///system</code>. Install libvirt and QEMU on this node and start the system daemon:</template>
+    </p>
+    <template v-if="caps.root">
+      <div class="micro">Arch</div>
+      <pre class="codebox">sudo pacman -S libvirt qemu-base virt-install edk2-ovmf swtpm dnsmasq osinfo-db
+sudo systemctl enable --now libvirtd.service</pre>
+      <div class="micro">Debian / Ubuntu</div>
+      <pre class="codebox">sudo apt install libvirt-daemon-system qemu-system-x86 virtinst ovmf swtpm-tools
+sudo systemctl enable --now libvirtd</pre>
+      <div class="micro">Fedora</div>
+      <pre class="codebox">sudo dnf install @virtualization edk2-ovmf swtpm
+sudo systemctl enable --now libvirtd</pre>
+      <p class="t3 small">Already installed? <code>virsh</code> must be on the daemon's PATH and <code>virsh -c qemu:///system list</code> must work as root.</p>
+    </template>
+    <div class="row"><button class="btn btn--primary" :disabled="checking" @click="recheck"><span v-if="checking" class="spin" /><Icon v-else name="refresh" :size="14" />Check again</button></div>
+  </div>
+  <div v-else>
     <div class="stats" style="--n: 4">
       <div class="stat"><div class="micro"><StatusDot tone="ok" />Running</div><div class="stat-value">{{ totals.running }}<span class="stat-unit">/ {{ vms.length }}</span></div></div>
       <div class="stat"><div class="micro"><i class="legend-dot" style="background: var(--c-cpu)" />vCPUs allocated</div><div class="stat-value">{{ totals.vcpus }}<span class="stat-unit">/ {{ state.nodes[nodeId]?.cpuThreads }} threads</span></div></div>
@@ -104,3 +133,8 @@ function onCreated(uuid: string) {
     <VmCreate :open="creating" :node="nodeId" @close="creating = false" @created="onCreated" />
   </div>
 </template>
+
+<style scoped>
+.setup { display: flex; flex-direction: column; gap: 14px; max-width: 820px; }
+.setup .micro { margin-bottom: -6px; }
+</style>

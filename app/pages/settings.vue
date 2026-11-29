@@ -17,20 +17,7 @@ const tokens = ref<any[]>([])
 async function loadTokens() { tokens.value = await api('/api/join-tokens') }
 onMounted(loadTokens)
 const addOpen = ref(route.query.add === '1')
-const join = reactive({ label: '', ttl: 60 })
-const issued = ref<any>(null)
-const waitingSince = ref(0)
-async function createToken() {
-  const r = await run('tok', () => api('/api/join-tokens', { method: 'POST', body: { label: join.label, ttlMinutes: join.ttl } }))
-  if (!r) return
-  issued.value = r
-  waitingSince.value = Date.now()
-  loadTokens()
-}
-const installCmd = 'curl -fsSL https://code.weexnes.dev/ControlCenter/ControlCenter.Daemon/~raw/master/install.sh | sudo bash'
-const joinCmd = computed(() => issued.value ? `sudo controlcenter-daemon join ${panelUrl.value} ${issued.value.token}${issued.value.fingerprint ? ` --fingerprint ${issued.value.fingerprint}` : ''}` : '')
-const joined = computed(() => (waitingSince.value ? nodeList.value.find((n) => n.enrolledAt >= waitingSince.value - 1000) : null))
-function closeAdd() { addOpen.value = false; issued.value = null; join.label = ''; waitingSince.value = 0 }
+function closeAdd() { addOpen.value = false; loadTokens() }
 async function revokeToken(t: any) {
   await run('rt', () => api(`/api/join-tokens/${t.id}`, { method: 'DELETE' }))
   loadTokens()
@@ -289,34 +276,9 @@ async function savePanel() {
       </form>
     </div>
 
-    <Modal :open="addOpen" title="Add a node" :width="720" @close="closeAdd">
-      <div v-if="!issued" class="stack">
-        <p class="t2">Creates a one-time join token. The daemon trades it for its own key pair and pins this panel's certificate, so nothing else can impersonate either side.</p>
-        <div class="form-grid">
-          <div class="field"><label>Name (optional)</label><input v-model="join.label" class="input" placeholder="uses the hostname if empty"></div>
-          <div class="field"><label>Valid for</label><select v-model.number="join.ttl" class="select"><option :value="15">15 minutes</option><option :value="60">1 hour</option><option :value="1440">1 day</option><option :value="10080">7 days</option></select></div>
-        </div>
-      </div>
-      <div v-else class="stack" style="--gap: 20px">
-        <div class="step"><span class="n">1</span><div class="grow stack" style="--gap: 8px">
-          <div class="t1">Install the daemon on the server</div>
-          <div class="cmd"><code>{{ installCmd }}</code><Copy :text="installCmd" /></div>
-          <span class="hint">Or on Arch: <code>yay -S controlcenter-daemon</code></span>
-        </div></div>
-        <div class="step"><span class="n">2</span><div class="grow stack" style="--gap: 8px">
-          <div class="t1">Join it to this panel</div>
-          <div class="cmd"><code class="wrap-any">{{ joinCmd }}</code><Copy :text="joinCmd" /></div>
-          <span class="hint">The token works once and expires {{ dateTime(issued.expires) }}. It installs and starts the systemd service.</span>
-        </div></div>
-        <div class="step"><span class="n">3</span><div class="grow">
-          <div v-if="joined" class="row c-ok" style="--gap: 10px"><StatusDot tone="ok" pulse /><span>{{ joined.name }} joined{{ joined.online ? ' and is online' : '' }}.</span><NuxtLink :to="`/nodes/${joined.id}`" class="btn btn--sm" @click="closeAdd">Open</NuxtLink></div>
-          <div v-else class="row t2" style="--gap: 10px"><span class="spin" />Waiting for the node to connect…</div>
-        </div></div>
-      </div>
-      <template #foot>
-        <button class="btn" @click="closeAdd">{{ issued ? 'Close' : 'Cancel' }}</button>
-        <button v-if="!issued" class="btn btn--primary" :disabled="busy === 'tok'" @click="createToken">Create join command</button>
-      </template>
+    <Modal :open="addOpen" title="Add a node" :width="760" @close="closeAdd">
+      <JoinNode :key="String(addOpen)" :initial-target="nodeList.length ? 'remote' : 'local'" @joined="loadTokens" />
+      <template #foot><button class="btn" @click="closeAdd">Close</button></template>
     </Modal>
   </div>
 </template>

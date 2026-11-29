@@ -10,6 +10,8 @@ export default defineEventHandler(async (event) => {
   try {
     const result = await conn.rpc(method, params, (readTimeout ?? writeTimeout!) * 1000)
     if (writeTimeout !== undefined) auditEvent(event, `rpc:${method}`, row.id, params)
+    // A fresh host.info also refreshes capabilities (e.g. right after libvirt was installed).
+    if (method === 'host.info') nodeState.ingestHost(row.id, result)
     // Refresh the VM list right after a VM changed so every open tab sees it.
     if (method.startsWith('vm.') && writeTimeout !== undefined) conn.rpc('vm.list', {}, 30_000).then((l) => nodeState.ingestVms(row.id, l)).catch(() => {})
     return { result }

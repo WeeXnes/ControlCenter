@@ -10,7 +10,7 @@ useHead({ title: () => node.value?.name || 'Node' })
 
 const tabs = computed(() => [
   { to: '', label: 'Overview', icon: 'overview', show: true },
-  { to: '/vms', label: 'Virtual machines', icon: 'vm', show: caps.value.libvirt, count: node.value?.vms.total },
+  { to: '/vms', label: 'Virtual machines', icon: 'vm', show: true, count: node.value?.vms.total },
   { to: '/storage', label: 'Storage', icon: 'disk', show: true },
   { to: '/networking', label: 'Networking', icon: 'network', show: true },
   { to: '/services', label: 'Services', icon: 'layers', show: caps.value.systemd !== false },

@@ -85,9 +85,12 @@ const [memU, memUnit] = [computed(() => bytesParts(memUsed.value)[0]), computed(
       <div v-if="!state.ready" class="grid grid-auto" style="--min: 320px">
         <div v-for="i in 3" :key="i" class="skeleton" style="height: 220px" />
       </div>
-      <div v-else-if="nodeList.length === 0" class="card empty">
-        <p>No nodes yet. Install the daemon on a server and join it with a one-time token.</p>
-        <NuxtLink to="/settings?tab=nodes&add=1" class="btn btn--primary">Add your first node</NuxtLink>
+      <div v-else-if="nodeList.length === 0" class="card onboard">
+        <div>
+          <h3 class="section-title">Add your first node</h3>
+          <p class="t2 mt-8">Virtual machines, services, storage, terminals and logs all live under a node. A node is any server running <code>controlcenter-daemon</code>, including the one this panel runs on.</p>
+        </div>
+        <JoinNode initial-target="local" @joined="(id) => navigateTo(`/nodes/${id}`)" />
       </div>
       <div v-else class="grid grid-auto" style="--min: 320px">
         <NodeCard v-for="(n, i) in nodesOrdered" :key="n.id" :node="n" :index="i" />
@@ -121,3 +124,8 @@ const [memU, memUnit] = [computed(() => bytesParts(memUsed.value)[0]), computed(
     </section>
   </div>
 </template>
+
+<style scoped>
+.onboard { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr); gap: 32px; padding: 28px; }
+@media (max-width: 900px) { .onboard { grid-template-columns: minmax(0, 1fr); } }
+</style>

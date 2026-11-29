@@ -45,8 +45,8 @@ const tone = (n: any) => (n.online ? ((n.live?.cpu ?? 0) > 90 || (n.live?.mem ??
             <span class="ellipsis">{{ t.node.name }}</span>
             <span v-if="t.node.live" class="meta" :style="{ color: usageColor(t.node.live.cpu, 'var(--text-3)') }">{{ Math.round(t.node.live.cpu) }}%</span>
           </NuxtLink>
-          <div v-if="t.node.vms.total || t.guests.length" class="nav-sub">
-            <NuxtLink v-if="t.node.vms.total" :to="`/nodes/${t.node.id}/vms`" class="nav-item" :class="{ active: route.path.startsWith(`/nodes/${t.node.id}/vms`) }">
+          <div v-if="t.node.vms.total || t.guests.length || t.node.capabilities?.libvirt" class="nav-sub">
+            <NuxtLink v-if="t.node.vms.total || t.node.capabilities?.libvirt" :to="`/nodes/${t.node.id}/vms`" class="nav-item" :class="{ active: route.path.startsWith(`/nodes/${t.node.id}/vms`) }">
               <Icon name="vm" class="icon c-vm" />
               <span>Virtual machines</span>
               <span class="meta">{{ t.node.vms.running }}/{{ t.node.vms.total }}</span>
