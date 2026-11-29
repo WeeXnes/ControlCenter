@@ -88,7 +88,7 @@ const [memU, memUnit] = [computed(() => bytesParts(memUsed.value)[0]), computed(
       <div v-else-if="nodeList.length === 0" class="card onboard">
         <div>
           <h3 class="section-title">Add your first node</h3>
-          <p class="t2 mt-8">Virtual machines, services, storage, terminals and logs all live under a node. A node is any server running <code>controlcenter-daemon</code>, including the one this panel runs on.</p>
+          <p class="t2 mt-8">The server this panel runs on is added automatically, with its virtual machines, services and storage. Other servers join with a one-time command.</p>
         </div>
         <JoinNode initial-target="local" @joined="(id) => navigateTo(`/nodes/${id}`)" />
       </div>

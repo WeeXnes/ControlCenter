@@ -38,6 +38,7 @@ export default defineEventHandler(async (event) => {
     db.prepare('INSERT INTO nodes (id, name, public_key, enrolled_at, last_ip, host_info) VALUES (?, ?, ?, ?, ?, ?)').run(
       id, name.slice(0, 64), publicKey, Date.now(), ip, JSON.stringify(host).slice(0, 200_000))
   })
+  onEnrolled(row.id, id)
   audit(ip, 'enroll', id, { name, hostname })
   live.broadcast({ t: 'node', node: nodeState.summary(id) })
   return { machineId: id, name, telemetryIntervalMs: 2000 }

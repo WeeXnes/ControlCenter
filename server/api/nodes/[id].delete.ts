@@ -20,6 +20,8 @@ export default defineEventHandler(async (event) => {
   nodeState.telemetry.delete(row.id)
   nodeState.vms.delete(row.id)
   nodeState.invalidateBindings()
+  // Removing this server's own node offers it for automatic enrollment again.
+  if (kvGet<string>('local_node_id') === row.id) { kvDelete('local_node_id'); ensureLocalJoin() }
   auditEvent(event, 'node.delete', row.id, { name: row.name })
   live.broadcast({ t: 'node.removed', node: row.id })
   return { ok: true }
