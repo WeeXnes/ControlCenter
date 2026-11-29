@@ -1,58 +1,16 @@
-import { defineEventHandler, createError, readBody, assertMethod } from 'h3';
-import { createRequire } from 'module';
-import { environment } from '~/core/globals';
-import { loadJsonFile, saveJsonFile } from '~/util/jsonLoader';
-
-const require = createRequire(import.meta.url);
-const otplib = require('otplib');
-
 export default defineEventHandler(async (event) => {
-  assertMethod(event, 'POST');
-
-  const body = await readBody(event).catch(() => ({}));
-  const { secret, code } = body || {};
-
-  if (!secret || !code) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Secret and verification code are required.'
-    });
-  }
-
-  if (!environment.settings || !environment.settings.jwt_secret) {
-    loadJsonFile();
-  }
-
-  const cleanCode = String(code).replace(/\s/g, '');
-
-  let isValid = false;
-  try {
-    const res = await otplib.verify({
-      token: cleanCode,
-      secret,
-      epochTolerance: 60
-    });
-    isValid = res === true || (res && res.valid === true);
-  } catch (err: any) {
-    console.error('[2FA] Enable verification error:', err.message);
-    isValid = false;
-  }
-
-  if (!isValid) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Invalid verification code.'
-    });
-  }
-
-  environment.settings.two_factor_secret = secret;
-  environment.settings.two_factor_enabled = true;
-  saveJsonFile();
-
-  console.log('[2FA] Successfully enabled Two-Factor Authentication.');
-
-  return {
-    success: true,
-    message: 'Two-Factor Authentication has been successfully enabled.'
-  };
-});
+  requireSession(event)
+  assertRateLimit(`2fa:${clientIp(event)}`, 10, 10 * 60_000)
+  const body = await readBody(event)
+  const pending = kvGet<string>('totp_pending')
+  if (!pending) throw createError({ statusCode: 400, statusMessage: 'Start setup first' })
+  if (!(await checkPassword(String(body?.password || '')))) throw createError({ statusCode: 401, statusMessage: 'Wrong password' })
+  if (!verifyTotp(pending, String(body?.code || ''), 'totp_pending_step')) throw createError({ statusCode: 400, statusMessage: 'That code is not valid. Check the clock on your phone.' })
+  kvSet('totp_secret', pending)
+  kvSet('totp_enabled', true)
+  kvDelete('totp_pending')
+  kvDelete('totp_pending_step')
+  const recovery = newRecoveryCodes()
+  auditEvent(event, '2fa.enable')
+  return { ok: true, recoveryCodes: recovery }
+})

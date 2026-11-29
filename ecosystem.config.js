@@ -1,9 +1,10 @@
+// pm2 process file. Prefer the systemd unit from install-service.sh in production.
 export const apps = [
-    {
-        name: 'WeeXnes-Website',
-        port: '4382',
-        exec_mode: 'fork',
-        instances: 1,
-        script: './.output/server/index.mjs'
-    }
-];
+  {
+    name: 'controlcenter',
+    script: './.output/server/index.mjs',
+    exec_mode: 'fork',
+    instances: 1,
+    env: { PORT: '4382', HOST: '0.0.0.0', NODE_ENV: 'production' },
+  },
+]
