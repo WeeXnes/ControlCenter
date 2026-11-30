@@ -64,7 +64,7 @@ const PROTECTED: [string, string][] = [
   ['PUT', '/api/panel'], ['GET', '/api/logs/sources'], ['POST', '/api/logs/sources'], ['POST', '/api/logs/collect-all'],
   ['GET', '/api/logs/read?source=x&path=/etc/passwd'], ['GET', '/api/logs/download?source=x&path=/etc/passwd'],
   ['GET', '/api/notify/settings'], ['PUT', '/api/notify/settings'], ['GET', '/api/notify/rules'], ['POST', '/api/2fa/setup'],
-  ['POST', '/api/auth/password'], ['GET', '/api/auth/sessions'],
+  ['POST', '/api/auth/password'], ['GET', '/api/auth/sessions'], ['GET', '/api/topology/aliases'], ['PUT', '/api/topology/aliases'],
   ['POST', '/api/nodes/00000000-0000-0000-0000-000000000000/rpc'], ['DELETE', '/api/nodes/00000000-0000-0000-0000-000000000000'],
 ]
 

@@ -5,7 +5,7 @@ import type { Resolved } from '~/composables/useTopology'
 
 interface Route { key: string; label: string; kind: 'site' | 'l4'; target: string; port: string; resolved: Resolved; disabled?: boolean }
 const props = defineProps<{ routes: Route[]; caddyName: string; stats?: Record<string, { count: number; errors: number }> }>()
-const emit = defineEmits<{ select: [key: string] }>()
+const emit = defineEmits<{ select: [key: string]; assign: [host: string] }>()
 
 const el = ref<HTMLElement | null>(null)
 const width = ref(900)
@@ -21,20 +21,20 @@ const PAD = 16
 const left = computed(() => props.routes.map((r, i) => ({ ...r, y: PAD + i * ROW + ROW / 2 })))
 // Targets: one row per (resolved host, port), grouped by host.
 const targets = computed(() => {
-  const groups = new Map<string, { name: string; resolved: Resolved; ports: Set<string> }>()
+  const groups = new Map<string, { name: string; hostIp: string; resolved: Resolved; ports: Set<string> }>()
   for (const r of props.routes) {
     const k = r.resolved.kind === 'unknown' ? `?${r.resolved.name}` : `${r.resolved.nodeId || ''}|${r.resolved.vmUuid || ''}|${r.resolved.name}`
-    if (!groups.has(k)) groups.set(k, { name: r.resolved.name, resolved: r.resolved, ports: new Set() })
+    if (!groups.has(k)) groups.set(k, { name: r.resolved.name, hostIp: parseTarget(r.target).host, resolved: r.resolved, ports: new Set() })
     groups.get(k)!.ports.add(r.port)
   }
-  const rows: { key: string; name: string; resolved: Resolved; ports: string[]; y: number; h: number }[] = []
+  const rows: { key: string; name: string; hostIp: string; resolved: Resolved; ports: string[]; y: number; h: number }[] = []
   const totalLeft = Math.max(1, props.routes.length) * ROW
   const list = [...groups.entries()].sort((a, b) => Number(a[1].resolved.kind === 'unknown') - Number(b[1].resolved.kind === 'unknown') || a[1].name.localeCompare(b[1].name))
   const gap = 10
   const needed = list.length * (ROW + gap)
   let y = PAD + Math.max(0, (totalLeft - needed) / 2)
   for (const [key, g] of list) {
-    rows.push({ key, name: g.name, resolved: g.resolved, ports: [...g.ports], y: y + ROW / 2, h: ROW })
+    rows.push({ key, name: g.name, hostIp: g.hostIp, resolved: g.resolved, ports: [...g.ports], y: y + ROW / 2, h: ROW })
     y += ROW + gap
   }
   return rows
@@ -60,6 +60,21 @@ function path(r: (typeof left.value)[number]) {
 }
 const tone = (r: Route) => (r.disabled ? 'var(--line-strong)' : r.resolved.kind === 'unknown' ? 'var(--text-3)' : r.resolved.online ? 'var(--success)' : 'var(--danger)')
 const hover = ref<string | null>(null)
+// Keep the name and the port list from overlapping: ports get at most a third of the pill.
+const CH = 7.3
+function portText(t: { ports: string[] }) {
+  const all = t.ports.map((p) => `:${p}`)
+  const max = Math.floor((width.value - colR.value) / 3 / CH)
+  let s = ''
+  for (let i = 0; i < all.length; i++) {
+    const next = s ? `${s} ${all[i]}` : all[i]!
+    if (next.length > max) return `${s} +${all.length - i}`
+    s = next
+  }
+  return s
+}
+function nameChars(t: { ports: string[] }) { return Math.max(8, Math.floor((width.value - colR.value - 40) / CH) - portText(t).length - 2) }
+const fit = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 const busy = (r: Route) => (props.stats?.[r.key]?.count ?? 0) > 0
 </script>
 
@@ -76,18 +91,18 @@ const busy = (r: Route) => (props.stats?.[r.key]?.count ?? 0) > 0
       <text :x="caddyX + caddyW / 2" :y="height / 2 - 6" text-anchor="middle" class="caddy-t">Caddy</text>
       <text :x="caddyX + caddyW / 2" :y="height / 2 + 10" text-anchor="middle" class="caddy-s">{{ caddyName }}</text>
       <!-- left: routes -->
-      <g v-for="r in left" :key="'l' + r.key" class="row" :class="{ dim: hover && hover !== r.key, off: r.disabled }" @mouseenter="hover = r.key" @mouseleave="hover = null" @click="emit('select', r.key)">
+      <g v-for="r in left" :key="'l' + r.key" class="row clickable" :class="{ dim: hover && hover !== r.key, off: r.disabled }" @mouseenter="hover = r.key" @mouseleave="hover = null" @click="emit('select', r.key)">
         <rect x="0" :y="r.y - ROW / 2 + 3" :width="colL" :height="ROW - 6" rx="8" class="pill" />
         <circle cx="14" :cy="r.y" r="3.5" :fill="r.kind === 'l4' ? 'var(--c-mem)' : 'var(--c-cpu)'" />
         <text x="26" :y="r.y + 4" class="lbl">{{ r.label.length > 34 ? r.label.slice(0, 33) + '…' : r.label }}</text>
         <text v-if="stats?.[r.key]" :x="colL - 10" :y="r.y + 4" text-anchor="end" class="num-t" :fill="stats[r.key]!.errors ? 'var(--warning)' : 'var(--text-3)'">{{ stats[r.key]!.count }}</text>
       </g>
       <!-- right: targets -->
-      <g v-for="t in targets" :key="'t' + t.key" class="row">
+      <g v-for="t in targets" :key="'t' + t.key" class="row" :class="{ clickable: t.resolved.kind === 'unknown' || t.resolved.manual }" @click="(t.resolved.kind === 'unknown' || t.resolved.manual) && emit('assign', t.hostIp)">
         <rect :x="colR" :y="t.y - ROW / 2 + 3" :width="width - colR" :height="ROW - 6" rx="8" class="pill" />
         <circle :cx="colR + 14" :cy="t.y" r="3.5" :fill="t.resolved.kind === 'unknown' ? 'var(--text-3)' : t.resolved.online ? 'var(--success)' : 'var(--danger)'" />
-        <text :x="colR + 26" :y="t.y + 4" class="lbl">{{ t.name.length > 26 ? t.name.slice(0, 25) + '…' : t.name }}</text>
-        <text :x="width - 10" :y="t.y + 4" text-anchor="end" class="num-t">:{{ t.ports.join(' :') }}</text>
+        <text :x="colR + 26" :y="t.y + 4" class="lbl">{{ fit(t.name + (t.resolved.kind === 'unknown' ? '  (assign…)' : ''), nameChars(t)) }}</text>
+        <text :x="width - 10" :y="t.y + 4" text-anchor="end" class="num-t">{{ portText(t) }}</text>
       </g>
     </svg>
     <div v-if="!routes.length" class="empty">No routes.</div>
@@ -102,6 +117,7 @@ svg { display: block; }
 .caddy-s { fill: var(--text-3); font-size: 10.5px; font-family: var(--mono); }
 .pill { fill: var(--surface); stroke: var(--line); }
 .row { cursor: pointer; transition: opacity 150ms; }
+.row:not(.clickable) { cursor: default; }
 .row:hover .pill { stroke: var(--text-3); }
 .lbl { fill: var(--text); font-size: 12px; font-family: var(--mono); }
 .num-t { fill: var(--text-3); font-size: 11px; font-family: var(--mono); }

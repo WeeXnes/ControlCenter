@@ -6,6 +6,7 @@ const route = useRoute()
 const { state } = useLive()
 const { confirm, toast } = useUi()
 const { resolve, setCaddy } = useTopology()
+const assignIp = ref<string | null>(null)
 const tab = ref(String(route.query.view || 'map'))
 watch(tab, (v) => navigateTo({ query: { ...route.query, view: v } }, { replace: true }))
 
@@ -199,7 +200,11 @@ onMounted(async () => { if (state.nodes[props.nodeId]?.capabilities?.ufw) ufw.va
 const blockedPorts = computed(() => {
   if (!ufw.value?.active) return []
   const needed: { port: string; proto: string; why: string }[] = []
-  if (parsed.value.sites.some((s) => !s.disabled)) needed.push({ port: '80', proto: 'tcp', why: 'HTTP' }, { port: '443', proto: 'tcp', why: 'HTTPS' })
+  const active = parsed.value.sites.filter((s) => !s.disabled)
+  if (active.length) needed.push({ port: '443', proto: 'tcp', why: 'HTTPS' })
+  // Port 80 only matters for http→https redirects and ACME certificates.
+  const ownCerts = active.every((s) => siteSummary(s).tls || s.code.some((l) => /^\s*tls\s/.test(l)))
+  if (active.length) needed.push({ port: '80', proto: 'tcp', why: ownCerts ? 'http→https redirects only, optional with your own certificates' : 'HTTP and ACME certificate renewal' })
   for (const { b, f } of listeners.value) if (!b.effectivelyDisabled) needed.push({ port: f.port, proto: f.proto, why: `layer 4 ${f.proto}/${f.port}` })
   const allows = (ufw.value.rules || []).filter((r: any) => r.action === 'allow' || r.action === 'limit').filter((r: any) => r.direction !== 'out')
   const ok = (p: { port: string; proto: string }) => allows.some((r: any) => {
@@ -251,8 +256,9 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
     <template v-else>
       <div class="row-wrap between" style="margin-bottom: 18px">
         <div class="row-wrap" style="--gap: 14px">
-          <StatusDot :tone="status.active === 'active' ? 'ok' : 'bad'" :pulse="status.active === 'active'" :label="status.active" />
+          <StatusDot :tone="status.active === 'active' ? 'ok' : 'bad'" :pulse="status.active === 'active'" :label="status.running ? `running (pid ${status.pid})` : status.active" />
           <span class="mono small t3">{{ status.version?.split(' ')[0] }}</span>
+          <span class="mono small t3" :title="status.binary">{{ status.unit }}</span>
           <span class="mono small t3">{{ path }}</span>
           <span class="tag" :class="status.layer4 ? 'tag--info' : ''">{{ status.layer4 ? 'layer4 module' : 'no layer4 module' }}</span>
         </div>
@@ -270,9 +276,9 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
 
       <!-- Map -->
       <div v-if="tab === 'map'" class="stack">
-        <div v-if="blockedPorts.length" class="card warn-card row" style="--gap: 12px">
-          <Icon name="alert" class="c-warn" />
-          <div class="grow">ufw is active but doesn't allow <span class="mono">{{ blockedPorts.map((p) => `${p.proto}/${p.port}`).join(', ') }}</span> ({{ blockedPorts.map((p) => p.why).join(', ') }}).</div>
+        <div v-if="blockedPorts.length" class="card row" :class="blockedPorts.every((p) => p.why.includes('optional')) ? '' : 'warn-card'" style="--gap: 12px">
+          <Icon :name="blockedPorts.every((p) => p.why.includes('optional')) ? 'info' : 'alert'" :class="blockedPorts.every((p) => p.why.includes('optional')) ? 'c-info' : 'c-warn'" />
+          <div class="grow">ufw has no allow rule for <span v-for="(p, i) in blockedPorts" :key="i"><span class="mono">{{ p.proto }}/{{ p.port }}</span> ({{ p.why }}){{ i < blockedPorts.length - 1 ? ', ' : '' }}</span>.</div>
           <NuxtLink :to="`/nodes/${nodeId}/firewall`" class="btn btn--sm">Open firewall</NuxtLink>
         </div>
         <div class="row-wrap between">
@@ -288,7 +294,7 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
             <button class="btn btn--sm btn--ghost" @click="loadStats"><span v-if="statsLoading" class="spin" /><Icon v-else name="refresh" :size="14" /></button>
           </div>
         </div>
-        <div class="card"><CaddyRouteMap :routes="mapRoutes" :caddy-name="nodeName" :stats="mapStats" @select="selectRoute" /></div>
+        <div class="card"><CaddyRouteMap :routes="mapRoutes" :caddy-name="nodeName" :stats="mapStats" @select="selectRoute" @assign="(ip) => (assignIp = ip)" /></div>
       </div>
 
       <!-- Sites -->
@@ -312,7 +318,7 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
                     <div v-for="u in s.upstreams" :key="u" class="row" style="--gap: 8px">
                       <span class="mono small">{{ u }}</span>
                       <NuxtLink v-if="resolve(parseTarget(u).host, nodeId).to" :to="resolve(parseTarget(u).host, nodeId).to!" class="tag" :class="resolve(parseTarget(u).host, nodeId).online ? 'tag--ok' : 'tag--bad'">{{ resolve(parseTarget(u).host, nodeId).name }}</NuxtLink>
-                      <span v-else class="tag">unknown host</span>
+                      <button v-else class="tag assign" title="Assign this address to a node or VM" @click="assignIp = parseTarget(u).host">unknown · assign</button>
                     </div>
                   </template>
                   <span v-else-if="s.type === 'redirect'" class="small c-info">redirect → <span class="mono">{{ s.redirectTo }}</span></span>
@@ -350,7 +356,7 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
                   <div v-for="u in f.upstreams" :key="u" class="row" style="--gap: 8px">
                     <span class="mono small">{{ u }}</span>
                     <NuxtLink v-if="resolve(parseTarget(u).host, nodeId).to" :to="resolve(parseTarget(u).host, nodeId).to!" class="tag" :class="resolve(parseTarget(u).host, nodeId).online ? 'tag--ok' : 'tag--bad'">{{ resolve(parseTarget(u).host, nodeId).name }}</NuxtLink>
-                    <span v-else class="tag">unknown host</span>
+                    <button v-else class="tag assign" title="Assign this address to a node or VM" @click="assignIp = parseTarget(u).host">unknown · assign</button>
                   </div>
                   <span v-if="!f.upstreams.length" class="t3 small">no active target</span>
                 </td>
@@ -416,6 +422,7 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
       </div>
     </Transition>
 
+    <CaddyAssignHost :ip="assignIp" @close="assignIp = null" />
     <CaddySiteEditor :open="siteOpen" :block="editSite" :snippets="snippetNames" :node="nodeId" @close="siteOpen = false" @save="saveSite" />
     <CaddyListenerEditor :open="l4Open" :block="editL4" :node="nodeId" @close="l4Open = false" @save="saveL4" />
 
@@ -450,5 +457,7 @@ const nodeName = computed(() => state.nodes[props.nodeId]?.name || '')
 tr.off td { opacity: 0.5; }
 tr.off td:first-child { opacity: 1; }
 .pending { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 999px; color: var(--text); font-size: 13.5px; }
+.assign { cursor: pointer; background: none; }
+.assign:hover { color: var(--text); border-color: var(--text-3); }
 .warn-card { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
 </style>

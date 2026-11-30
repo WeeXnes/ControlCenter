@@ -5,7 +5,8 @@ import type { ParsedCaddyfile } from '~/utils/caddyfile'
  * and keeps a parsed copy of every Caddy config so routes can be linked to their targets.
  */
 export interface Resolved {
-  kind: 'node' | 'vm' | 'local' | 'unknown'
+  kind: 'node' | 'vm' | 'local' | 'unknown' | 'label'
+  manual?: boolean
   name: string
   nodeId?: string
   hostId?: string
@@ -14,10 +15,35 @@ export interface Resolved {
   to: string | null
 }
 
+const aliases = ref<Record<string, any>>({})
+let aliasesLoaded = false
 const caddyIndex = reactive<Record<string, { at: number; parsed: ParsedCaddyfile | null; error?: string }>>({})
 
 export function useTopology() {
   const { state } = useLive()
+  if (import.meta.client && !aliasesLoaded) {
+    aliasesLoaded = true
+    api('/api/topology/aliases').then((a) => (aliases.value = a)).catch(() => {})
+  }
+
+  function fromAlias(a: any): Resolved | null {
+    if (a.kind === 'node') {
+      const n = state.nodes[a.nodeId]
+      return n ? { kind: 'node', name: n.name, nodeId: n.id, online: n.online, to: `/nodes/${n.id}`, manual: true } : null
+    }
+    if (a.kind === 'vm') {
+      const vm = (state.vms[a.hostId] || []).find((v: any) => v.uuid === a.vmUuid)
+      if (!vm) return null
+      const guest = vm.guestNode ? state.nodes[vm.guestNode] : null
+      return { kind: 'vm', name: `VM ${vm.name}`, hostId: a.hostId, vmUuid: vm.uuid, nodeId: guest?.id, online: vm.state === 'running', to: `/nodes/${a.hostId}/vms/${vm.uuid}`, manual: true }
+    }
+    if (a.kind === 'label') return { kind: 'label', name: a.label, online: false, to: null, manual: true }
+    return null
+  }
+
+  async function assign(ip: string, target: any | null) {
+    aliases.value = await api('/api/topology/aliases', { method: 'PUT', body: { ip, target } })
+  }
 
   const ipIndex = computed(() => {
     const m = new Map<string, Resolved>()
@@ -50,7 +76,9 @@ export function useTopology() {
       const n = viaNode ? state.nodes[viaNode] : null
       return { kind: 'local', name: n ? `${n.name} (local)` : 'this server', nodeId: viaNode, online: !!n?.online, to: viaNode ? `/nodes/${viaNode}` : null }
     }
-    return ipIndex.value.get(host) || { kind: 'unknown', name: host, online: false, to: null }
+    const a = aliases.value[host]
+    const manual = a ? fromAlias(a) : null
+    return manual || ipIndex.value.get(host) || { kind: 'unknown', name: host, online: false, to: null }
   }
 
   async function loadCaddy(nodeId: string, force = false) {
@@ -101,5 +129,5 @@ export function useTopology() {
     await Promise.all(ids.map((id) => loadCaddy(id)))
   }
 
-  return { resolve, ipIndex, loadCaddy, setCaddy, loadAllCaddy, routes, caddyIndex }
+  return { resolve, assign, aliases, ipIndex, loadCaddy, setCaddy, loadAllCaddy, routes, caddyIndex }
 }
