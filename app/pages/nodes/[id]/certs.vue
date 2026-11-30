@@ -135,23 +135,21 @@ async function acme(params: any, title: string) {
   }
 }
 const lastA = ref<any>(null)
-function renew(a: any, force = false, server?: string) {
+function renew(a: any, force = false) {
   lastA.value = a
-  if (a.mode === 'dns') return manualRenew(a, server)
-  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: force || !!server, server }, `${force ? 'Force renew' : 'Renew'} ${a.domain}${server ? ` with ${caName(server)}` : ''}`)
+  if (a.mode === 'dns') return manualRenew(a)
+  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force }, `${force ? 'Force renew' : 'Renew'} ${a.domain}`)
 }
 /** Manual DNS mode: step 1 prints TXT records, step 2 (after adding them) finishes. */
-const manual = ref<{ a: any; step: 1 | 2; server?: string } | null>(null)
-function manualRenew(a: any, server?: string) {
+const manual = ref<{ a: any; step: 1 | 2 } | null>(null)
+function manualRenew(a: any) {
   lastA.value = a
-  manual.value = { a, step: 1, server }
-  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: true, server }, `Renew ${a.domain}${server ? ` with ${caName(server)}` : ''} (step 1: get TXT records)`)
+  manual.value = { a, step: 1 }
+  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: true }, `Renew ${a.domain} (step 1: get TXT records)`)
 }
 function caName(server: string) {
   return /letsencrypt/i.test(server) ? "Let's Encrypt" : /zerossl/i.test(server) ? 'ZeroSSL' : /buypass/i.test(server) ? 'Buypass' : /google|pki\.goog/i.test(server) ? 'Google' : server
 }
-/** ZeroSSL sometimes keeps an order "processing" for hours and asks acme.sh to retry in a day. */
-const caDelay = computed(() => !job.running.value && job.result.value && !job.result.value.ok && /retryafter=\d+ value is too large|CA is processing your order/i.test(job.output.value))
 const txtRecords = computed(() => {
   const recs: { name: string; value: string }[] = []
   const rx = /Domain:\s*'([^']+)'[\s\S]*?TXT value:\s*'([^']+)'/g
@@ -161,7 +159,7 @@ const txtRecords = computed(() => {
 })
 // Live check of the TXT records through public DNS, so a manual order is only verified once the
 // CA will actually see them (a failed check burns the order and changes the values).
-const dns = ref<{ seen: string[]; checkedAt: number; error?: string } | null>(null)
+const dns = ref<{ seen: string[]; checkedAt: number; error?: string; doubled?: string } | null>(null)
 let dnsTimer: any = null
 async function checkDns() {
   const name = txtRecords.value[0]?.name
@@ -170,7 +168,15 @@ async function checkDns() {
     const r = await rpc(props.nodeId, 'certs.dnsTxt', { name })
     // A value counts once both public resolvers return it.
     const seen = (r.cloudflare || []).filter((v: string) => (r.google || []).includes(v))
-    dns.value = { seen, checkedAt: Date.now(), error: r.cloudflareError || r.googleError }
+    // Common mistake: the provider appends the zone, so "_acme-challenge.example.com" becomes
+    // "_acme-challenge.example.com.example.com". Look there too and say so.
+    let doubled: string | undefined
+    if (seen.length < txtRecords.value.length) {
+      const zone = name.replace(/^_acme-challenge\./, '')
+      const d = await rpc(props.nodeId, 'certs.dnsTxt', { name: `${name}.${zone}` }).catch(() => null)
+      if (d && [...(d.cloudflare || []), ...(d.google || [])].some((v: string) => txtRecords.value.some((t) => t.value === v))) doubled = `${name}.${zone}`
+    }
+    dns.value = { seen, checkedAt: Date.now(), error: r.cloudflareError || r.googleError, doubled }
   } catch (e: any) { dns.value = { seen: [], checkedAt: Date.now(), error: e.message } }
 }
 const allVisible = computed(() => txtRecords.value.length > 0 && txtRecords.value.every((r) => dns.value?.seen.includes(r.value)))
@@ -182,9 +188,9 @@ watch(() => manual.value?.step === 1 && txtRecords.value.length > 0 && !job.runn
 onBeforeUnmount(() => clearInterval(dnsTimer))
 function finishManual() {
   clearInterval(dnsTimer)
-  const { a, server } = manual.value!
-  manual.value = { a, step: 2, server }
-  acme({ action: 'finish-manual', home: a.home, domain: a.domain, ecc: a.ecc, server }, `Renew ${a.domain} (step 2: verify)`)
+  const { a } = manual.value!
+  manual.value = { a, step: 2 }
+  acme({ action: 'finish-manual', home: a.home, domain: a.domain, ecc: a.ecc }, `Renew ${a.domain} (step 2: verify)`)
 }
 
 // ---------- Issue ----------
@@ -347,14 +353,10 @@ async function saveUpload() {
           <StatusDot v-else-if="manual?.step === 1 && txtRecords.length" tone="warn" label="waiting for your DNS records" />
           <StatusDot v-else :tone="job.result.value?.ok ? 'ok' : 'bad'" :label="job.result.value?.ok ? 'finished' : job.result.value?.error || 'failed'" />
         </div>
-        <div v-if="caDelay && lastA" class="card stack warn" style="--gap: 10px">
-          <div class="t1">The DNS check passed, but {{ caName(lastA.server) }} is still processing the order</div>
-          <p class="t2 small">The CA asked acme.sh to come back in about a day, so acme.sh gave up. ZeroSSL does this at times. Let's Encrypt usually finishes in seconds and also supports wildcards. Switching means adding new TXT values once; renewals then go to Let's Encrypt.</p>
-          <div class="row"><button class="btn btn--primary btn--sm" @click="renew(lastA, true, 'letsencrypt')">Renew with Let's Encrypt instead</button><button class="btn btn--sm btn--ghost" @click="lastA.mode === 'dns' ? finishManual() : renew(lastA, true)">Try {{ caName(lastA.server) }} again</button></div>
-        </div>
         <div v-if="manual && txtRecords.length && manual.step === 1" class="card stack" style="--gap: 10px">
           <div class="t1">Add these DNS TXT records at your DNS provider</div>
-          <p class="t3 small">{{ txtRecords.length > 1 ? `${txtRecords.length} TXT records with the same name, one per value.` : 'One TXT record.' }} Remove older <code>_acme-challenge</code> values.</p>
+          <p class="t3 small">{{ txtRecords.length > 1 ? `${txtRecords.length} TXT records with the same name, one per value.` : 'One TXT record.' }} Remove older <code>_acme-challenge</code> values. Most DNS providers add the domain for you, so the name field usually takes just <code>{{ txtRecords[0]?.name.replace(/\.[^.]+\.[^.]+$/, '') }}</code>.</p>
+          <p v-if="dns?.doubled" class="small c-bad">Found your values at <code>{{ dns.doubled }}</code>: your DNS provider added the domain a second time. Rename the records to just <code>{{ txtRecords[0]?.name.replace(/\.[^.]+\.[^.]+$/, '') }}</code>.</p>
           <div v-for="r in txtRecords" :key="r.value" class="stack" style="--gap: 4px">
             <div class="row"><span class="micro" style="width: 50px">Name</span><code class="grow">{{ r.name }}</code><Copy :text="r.name" /></div>
             <div class="row">
