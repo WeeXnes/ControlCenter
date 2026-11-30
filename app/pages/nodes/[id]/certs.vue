@@ -134,16 +134,24 @@ async function acme(params: any, title: string) {
     }
   }
 }
-function renew(a: any, force = false) {
-  if (a.mode === 'dns') return manualRenew(a)
-  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force }, `${force ? 'Force renew' : 'Renew'} ${a.domain}`)
+const lastA = ref<any>(null)
+function renew(a: any, force = false, server?: string) {
+  lastA.value = a
+  if (a.mode === 'dns') return manualRenew(a, server)
+  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: force || !!server, server }, `${force ? 'Force renew' : 'Renew'} ${a.domain}${server ? ` with ${caName(server)}` : ''}`)
 }
 /** Manual DNS mode: step 1 prints TXT records, step 2 (after adding them) finishes. */
-const manual = ref<{ a: any; step: 1 | 2 } | null>(null)
-function manualRenew(a: any) {
-  manual.value = { a, step: 1 }
-  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: true }, `Renew ${a.domain} (step 1: get TXT records)`)
+const manual = ref<{ a: any; step: 1 | 2; server?: string } | null>(null)
+function manualRenew(a: any, server?: string) {
+  lastA.value = a
+  manual.value = { a, step: 1, server }
+  acme({ action: 'renew', home: a.home, domain: a.domain, ecc: a.ecc, force: true, server }, `Renew ${a.domain}${server ? ` with ${caName(server)}` : ''} (step 1: get TXT records)`)
 }
+function caName(server: string) {
+  return /letsencrypt/i.test(server) ? "Let's Encrypt" : /zerossl/i.test(server) ? 'ZeroSSL' : /buypass/i.test(server) ? 'Buypass' : /google|pki\.goog/i.test(server) ? 'Google' : server
+}
+/** ZeroSSL sometimes keeps an order "processing" for hours and asks acme.sh to retry in a day. */
+const caDelay = computed(() => !job.running.value && job.result.value && !job.result.value.ok && /retryafter=\d+ value is too large|CA is processing your order/i.test(job.output.value))
 const txtRecords = computed(() => {
   const recs: { name: string; value: string }[] = []
   const rx = /Domain:\s*'([^']+)'[\s\S]*?TXT value:\s*'([^']+)'/g
@@ -152,9 +160,9 @@ const txtRecords = computed(() => {
   return recs
 })
 function finishManual() {
-  const a = manual.value!.a
-  manual.value = { a, step: 2 }
-  acme({ action: 'finish-manual', home: a.home, domain: a.domain, ecc: a.ecc }, `Renew ${a.domain} (step 2: verify)`)
+  const { a, server } = manual.value!
+  manual.value = { a, step: 2, server }
+  acme({ action: 'finish-manual', home: a.home, domain: a.domain, ecc: a.ecc, server }, `Renew ${a.domain} (step 2: verify)`)
 }
 
 // ---------- Issue ----------
@@ -279,6 +287,7 @@ async function saveUpload() {
             </div>
             <dl class="kv small">
               <dt>Challenge</dt><dd>{{ modeLabel(a.mode) }}</dd>
+              <dt>CA</dt><dd>{{ caName(a.server) }}</dd>
               <dt>Next renewal</dt><dd>{{ a.nextRenew ? new Date(a.nextRenew).toLocaleDateString() : '–' }}{{ a.mode === 'dns' ? ' (manual: needs you)' : ' (acme.sh cron)' }}</dd>
               <dt>Account user</dt><dd class="mono">{{ a.owner }}</dd>
               <template v-if="deployFor(a)">
@@ -315,6 +324,11 @@ async function saveUpload() {
           <span v-if="job.running.value" class="spin" />
           <StatusDot v-else-if="manual?.step === 1 && txtRecords.length" tone="warn" label="waiting for your DNS records" />
           <StatusDot v-else :tone="job.result.value?.ok ? 'ok' : 'bad'" :label="job.result.value?.ok ? 'finished' : job.result.value?.error || 'failed'" />
+        </div>
+        <div v-if="caDelay && lastA" class="card stack warn" style="--gap: 10px">
+          <div class="t1">The DNS check passed, but {{ caName(lastA.server) }} is still processing the order</div>
+          <p class="t2 small">The CA asked acme.sh to come back in about a day, so acme.sh gave up. ZeroSSL does this at times. Let's Encrypt usually finishes in seconds and also supports wildcards. Switching means adding new TXT values once; renewals then go to Let's Encrypt.</p>
+          <div class="row"><button class="btn btn--primary btn--sm" @click="renew(lastA, true, 'letsencrypt')">Renew with Let's Encrypt instead</button><button class="btn btn--sm btn--ghost" @click="lastA.mode === 'dns' ? finishManual() : renew(lastA, true)">Try {{ caName(lastA.server) }} again</button></div>
         </div>
         <div v-if="manual && txtRecords.length && manual.step === 1" class="card stack" style="--gap: 10px">
           <div class="t1">Add these DNS TXT records at your DNS provider</div>
