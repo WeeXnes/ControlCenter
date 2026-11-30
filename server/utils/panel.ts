@@ -17,4 +17,4 @@ export function panelFingerprint(): string | null {
   }
 }
 
-export const PANEL_VERSION = '3.5.2'
+export const PANEL_VERSION = '3.5.3'

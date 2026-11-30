@@ -50,6 +50,17 @@ const tone = (t: number) => (days(t) < 0 ? 'bad' : days(t) < 14 ? 'bad' : days(t
 const sitesFor = (path: string) => tlsRefs.value.find((r) => r.cert === path)?.sites || []
 const deployFor = (a: any) => (data.value?.deploys || []).find((d: any) => d.home === a.home && d.domain === a.domain)
 const deployByDest = (path: string) => (data.value?.deploys || []).find((d: any) => d.certPath === path)
+/** The file Caddy uses for this acme.sh certificate's names (from the Caddyfile or /etc/ssl). */
+function caddyTarget(a: any): { certPath: string; keyPath?: string } | null {
+  const names: string[] = a.cert?.sans?.length ? a.cert.sans : [a.domain]
+  const ref = tlsRefs.value.find((r) => {
+    const f = (data.value?.files || []).find((x: any) => x.path === r.cert)
+    return f ? names.includes(f.subject) : r.cert.includes(`/${a.domain.replace(/^\*\./, '')}/`)
+  })
+  if (ref) return { certPath: ref.cert, keyPath: ref.key || undefined }
+  const f = (data.value?.files || []).find((x: any) => names.includes(x.subject))
+  return f ? { certPath: f.path, keyPath: f.keyPath || undefined } : null
+}
 /** An acme.sh certificate for the same names that is newer than this installed copy. */
 function newerAcme(f: any) {
   return (data.value?.acme || []).find((a: any) => a.cert && a.cert.fingerprint !== f.fingerprint && a.cert.notAfter > f.notAfter
@@ -97,7 +108,16 @@ async function acme(params: any, title: string) {
   // In manual DNS mode, step 1 exits non-zero by design once it has printed the TXT records.
   if (!ok && manual.value?.step === 1 && txtRecords.value.length) toast('Add the TXT records shown, then verify', 'info')
   else toast(ok ? `${title}: done` : `${title}: ${job.result.value?.error || 'failed'}`, ok ? 'ok' : 'bad')
-  load()
+  await load()
+  // A renewed or issued certificate that isn't installed anywhere yet: offer to install it right away.
+  if (ok && params.home && (params.domain || params.domains?.[0])) {
+    const domain = params.domain || params.domains[0]
+    const a = (data.value?.acme || []).find((x: any) => x.home === params.home && x.domain === domain)
+    if (a && !deployFor(a)) {
+      jobOpen.value = false
+      openDeploy(a, caddyTarget(a) || undefined)
+    }
+  }
 }
 function renew(a: any, force = false) {
   if (a.mode === 'dns') return manualRenew(a)
@@ -251,6 +271,11 @@ async function saveUpload() {
                 <dt>Last deploy</dt><dd>{{ deployFor(a).lastRun ? ago(deployFor(a).lastRun) : 'never' }} · <span :class="deployFor(a).lastResult?.startsWith('Error') ? 'c-bad' : 't2'">{{ deployFor(a).lastResult }}</span></dd>
               </template>
             </dl>
+            <div v-if="!deployFor(a) && a.cert" class="row small c-warn" style="--gap: 8px">
+              <Icon name="alert" :size="13" />
+              <span class="grow">Not installed for Caddy{{ caddyTarget(a) ? `, which uses ${caddyTarget(a)!.certPath}` : '' }}.</span>
+              <button class="btn btn--sm" @click="openDeploy(a, caddyTarget(a) || undefined)">Install</button>
+            </div>
             <div class="row-wrap" style="--gap: 6px">
               <button class="btn btn--sm btn--primary" :disabled="job.running.value" @click="renew(a)">Renew</button>
               <button class="btn btn--sm btn--ghost" :disabled="job.running.value" @click="renew(a, true)">Force renew</button>
@@ -309,7 +334,7 @@ async function saveUpload() {
     </Modal>
 
     <!-- Deploy -->
-    <Modal :open="!!deployEdit" :title="`Auto-deploy ${deployEdit?.domain}`" :width="640" @close="deployEdit = null">
+    <Modal :open="!!deployEdit" :title="`Install ${deployEdit?.domain} for Caddy`" :width="640" @close="deployEdit = null">
       <div v-if="deployEdit" class="stack" style="--gap: 16px">
         <p class="t2 small">Whenever acme.sh has a newer certificate (from the panel or its own cron), it is copied here with these owners and permissions, and Caddy is reloaded. This replaces scripts like <code>place_certs.sh</code>.</p>
         <div class="form-grid">
