@@ -19,6 +19,7 @@ const tabs = computed(() => [
   { to: '/accounts', label: 'Accounts', icon: 'users', show: true },
   { to: '/updates', label: 'Updates', icon: 'package', show: !!caps.value.packageManager },
   { to: '/caddy', label: 'Caddy', icon: 'globe', show: !!caps.value.caddy },
+  { to: '/certs', label: 'Certificates', icon: 'lock', show: true },
   { to: '/firewall', label: 'Firewall', icon: 'shield', show: !!caps.value.firewall },
   { to: '/terminal', label: 'Terminal', icon: 'terminal', show: caps.value.pty !== false },
 ].filter((t) => t.show))

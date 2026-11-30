@@ -10,7 +10,7 @@ export const READ_METHODS: Record<string, number> = {
   'storage.overview': 30, 'storage.smart': 45,
   'ctr.list': 30, 'ctr.images': 30, 'ctr.inspect': 20, 'ctr.logs': 30,
   'users.list': 20, 'users.keys': 15, 'users.sessions': 15,
-  'updates.check': 400, 'fw.status': 30, 'ufw.status': 30,
+  'updates.check': 400, 'fw.status': 30, 'ufw.status': 30, 'certs.list': 60,
   'caddy.status': 30, 'caddy.config': 20, 'caddy.validate': 90, 'caddy.fmt': 30, 'caddy.backups': 15, 'caddy.logs': 15, 'caddy.logTail': 30, 'logs.resolve': 60, 'fs.list': 15,
 }
 
@@ -25,10 +25,10 @@ export const WRITE_METHODS: Record<string, number> = {
   'ctr.action': 150, 'ctr.imageRemove': 150, 'ctr.prune': 900,
   'users.create': 30, 'users.delete': 60, 'users.update': 30, 'users.keys.add': 15, 'users.keys.remove': 15,
   'fw.firewalld': 30, 'fw.ufw': 60,
-  'caddy.save': 150, 'caddy.restore': 150, 'caddy.service': 90,
+  'caddy.save': 150, 'certs.upload': 60, 'certs.deploy.save': 90, 'certs.deploy.remove': 15, 'certs.deploy.run': 90, 'caddy.restore': 150, 'caddy.service': 90,
 }
 
 /** Streams the browser may open through /ws/stream. */
-export const STREAM_KINDS = new Set(['pty', 'exec', 'serial', 'vnc', 'journal.follow', 'ctr.logs.follow', 'ctr.pull', 'updates.apply', 'vol.upload', 'vol.download', 'caddy.log.follow'])
+export const STREAM_KINDS = new Set(['pty', 'exec', 'serial', 'vnc', 'journal.follow', 'ctr.logs.follow', 'ctr.pull', 'updates.apply', 'vol.upload', 'vol.download', 'caddy.log.follow', 'certs.acme'])
 /** Streams that give interactive or destructive power and are always audited. */
-export const AUDITED_STREAMS = new Set(['pty', 'exec', 'serial', 'vnc', 'ctr.pull', 'updates.apply', 'vol.upload', 'vol.download'])
+export const AUDITED_STREAMS = new Set(['pty', 'exec', 'serial', 'vnc', 'ctr.pull', 'updates.apply', 'vol.upload', 'vol.download', 'certs.acme'])
