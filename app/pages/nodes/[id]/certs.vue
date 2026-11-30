@@ -50,6 +50,11 @@ const tone = (t: number) => (days(t) < 0 ? 'bad' : days(t) < 14 ? 'bad' : days(t
 const sitesFor = (path: string) => tlsRefs.value.find((r) => r.cert === path)?.sites || []
 const deployFor = (a: any) => (data.value?.deploys || []).find((d: any) => d.home === a.home && d.domain === a.domain)
 const deployByDest = (path: string) => (data.value?.deploys || []).find((d: any) => d.certPath === path)
+/** An acme.sh certificate for the same names that is newer than this installed copy. */
+function newerAcme(f: any) {
+  return (data.value?.acme || []).find((a: any) => a.cert && a.cert.fingerprint !== f.fingerprint && a.cert.notAfter > f.notAfter
+    && (a.cert.sans || []).includes(f.subject))
+}
 
 function modeLabel(m: string) {
   if (!m || m === 'no') return 'standalone (port 80)'
@@ -71,12 +76,13 @@ const rows = computed(() => {
     seen.add(k)
     out.push({ ...c, source, ...extra })
   }
-  for (const f of data.value.files) push(f, 'file', { sites: sitesFor(f.path), deploy: deployByDest(f.path) })
+  for (const f of data.value.files) push(f, 'file', { sites: sitesFor(f.path), deploy: deployByDest(f.path), newer: newerAcme(f) })
   for (const a of data.value.acme) push(a.cert, `acme.sh · ${a.owner}`, { acme: a })
   for (const c of data.value.caddy) push(c, `Caddy auto (${c.ca?.split('-')[0] || 'ACME'})`, { managed: true })
   return out.sort((a, b) => a.notAfter - b.notAfter)
 })
-const expiringSoon = computed(() => rows.value.filter((r) => days(r.notAfter) < 30 && !r.managed))
+const expiringSoon = computed(() => [...new Map(rows.value.filter((r) => days(r.notAfter) < 30 && !r.managed && !r.newer).map((r) => [r.subject, r])).values()])
+const stale = computed(() => rows.value.filter((r) => r.newer))
 
 // ---------- acme.sh jobs ----------
 const job = useJob()
@@ -131,13 +137,14 @@ function startIssue() {
 
 // ---------- Deploy ----------
 const deployEdit = ref<any>(null)
-function openDeploy(a: any) {
+function openDeploy(a: any, target?: { certPath: string; keyPath?: string }) {
   const existing = deployFor(a)
   const dir = `/etc/ssl/${a.domain.replace(/^\*\./, '')}`
   deployEdit.value = existing ? { ...existing } : {
     home: a.home, domain: a.domain, ecc: a.ecc, certPath: `${dir}/cert.pem`, keyPath: `${dir}/key.pem`,
     certOwner: 'root', certGroup: 'root', certMode: '644', keyOwner: 'root', keyGroup: (data.value?.groups || []).includes('ssl-cert') ? 'ssl-cert' : 'root', keyMode: '640', reloadCaddy: !!caps.value.caddy,
   }
+  if (target && !existing) { deployEdit.value.certPath = target.certPath; if (target.keyPath) deployEdit.value.keyPath = target.keyPath }
 }
 async function saveDeploy() {
   const ok = await run('deploy', () => rpc(props.nodeId, 'certs.deploy.save', { deploy: deployEdit.value }), 'Auto-deploy saved and run')
@@ -178,6 +185,10 @@ async function saveUpload() {
 
     <div v-if="!data" class="skeleton" style="height: 220px" />
     <template v-else>
+      <div v-if="stale.length" class="card row warn" style="--gap: 12px; margin-bottom: 16px">
+        <Icon name="alert" class="c-warn" />
+        <span class="grow">Renewed by acme.sh but not installed: {{ [...new Set(stale.map((r) => r.subject))].join(', ') }}. Caddy still serves the old files. Use "Deploy renewed cert" (it also sets up auto-deploy).</span>
+      </div>
       <div v-if="expiringSoon.length" class="card row warn" style="--gap: 12px; margin-bottom: 16px">
         <Icon name="alert" class="c-warn" />
         <span class="grow">{{ expiringSoon.map((r) => `${r.subject} (${days(r.notAfter) < 0 ? 'expired' : days(r.notAfter) + ' days'})`).join(', ') }}</span>
@@ -203,6 +214,7 @@ async function saveUpload() {
                 {{ r.source }}
                 <div v-if="r.acme" class="t3 small">{{ modeLabel(r.acme.mode) }}</div>
                 <div v-if="r.deploy" class="c-info small">auto-deployed from acme.sh</div>
+                <div v-if="r.newer" class="c-warn small">older than the acme.sh copy (valid until {{ new Date(r.newer.cert.notAfter).toLocaleDateString() }})</div>
                 <div v-if="r.keyMatches === false" class="c-bad small">key does not match</div>
               </td>
               <td class="small mono">{{ (r.sites || []).join(' ') || (r.managed ? 'Caddy' : '') }}</td>
@@ -212,6 +224,7 @@ async function saveUpload() {
                     <button class="btn btn--sm" :disabled="job.running.value" @click="renew(r.acme)">Renew</button>
                     <button class="btn btn--sm" @click="openDeploy(r.acme)">{{ deployFor(r.acme) ? 'Deploy settings' : 'Auto-deploy…' }}</button>
                   </template>
+                  <button v-else-if="r.newer" class="btn btn--sm btn--primary" @click="openDeploy(r.newer, { certPath: r.path, keyPath: r.keyPath })">Deploy renewed cert</button>
                   <button v-else-if="r.source === 'file'" class="btn btn--sm btn--ghost" @click="openUpload(r.path, r.keyPath)">Replace…</button>
                 </div>
               </td>
