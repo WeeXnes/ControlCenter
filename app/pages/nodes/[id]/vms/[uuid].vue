@@ -372,7 +372,8 @@ watch(detail, (d) => { if (d && !d.hasVnc && d.hasSerial) consoleMode.value = 's
     </div>
 
     <!-- Settings -->
-    <div v-else-if="tab === 'settings'" class="settings">
+    <div v-else-if="tab === 'settings'" class="settings stack" style="--gap: 20px">
+      <CpuPinning v-if="detail" :node="nodeId" :vm="vm" @saved="load" />
       <div class="card stack" style="--gap: 18px">
         <div class="form-grid">
           <div class="field"><label>Name</label><input v-model="cfg.rename" class="input" :disabled="running"><span v-if="running" class="hint">Shut down to rename.</span></div>

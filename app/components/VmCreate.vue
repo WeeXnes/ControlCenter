@@ -85,6 +85,46 @@ watch(() => f.isoPath, (p) => {
   if (/win/i.test(base)) f.osFamily = 'windows'
 })
 
+// ---------- Existing volume picker + "Create qcow2" dialog ----------
+const volPool = ref('')
+const vols = ref<any[]>([])
+async function loadVols() {
+  if (!volPool.value) return
+  vols.value = (await rpc(props.node, 'vol.list', { pool: volPool.value }).catch(() => [])).filter((v: any) => v.format !== 'iso')
+}
+watch(volPool, loadVols)
+watch(() => f.storageType, (t) => { if (t === 'existing' && !volPool.value && pools.value.length) volPool.value = f.pool })
+
+const qcowOpen = ref(false)
+const qcow = reactive({ pool: '', name: '', sizeGiB: 32, format: 'qcow2' as 'qcow2' | 'raw' })
+const qcowBusy = ref(false)
+function openQcow() {
+  qcow.pool = volPool.value || f.pool
+  qcow.name = f.name ? `${f.name}.qcow2` : ''
+  qcowOpen.value = true
+}
+const qcowName = computed(() => {
+  const n = qcow.name.trim()
+  return n && !/\.(qcow2|raw|img)$/i.test(n) ? `${n}.${qcow.format}` : n
+})
+async function createQcow() {
+  qcowBusy.value = true
+  try {
+    await rpc(props.node, 'vol.create', { pool: qcow.pool, name: qcowName.value, sizeGiB: qcow.sizeGiB, format: qcow.format })
+    volPool.value = qcow.pool
+    await loadVols()
+    const v = vols.value.find((x) => x.name === qcowName.value)
+    f.storageType = 'existing'
+    if (v) f.existingPath = v.path
+    toast(`${qcowName.value} created in ${qcow.pool}`, 'ok')
+    qcowOpen.value = false
+  } catch (e: any) {
+    toast(e.message, 'bad')
+  } finally {
+    qcowBusy.value = false
+  }
+}
+
 const memGiB = computed({ get: () => +(f.memoryMiB / 1024).toFixed(1), set: (v: number) => { f.memoryMiB = Math.round(v * 1024) } })
 const nameOk = computed(() => /^[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}$/.test(f.name))
 const valid = computed(() => nameOk.value && (f.sourceType !== 'iso' || f.isoPath) && (f.sourceType !== 'disk' || f.diskPath) && (f.storageType !== 'existing' || f.existingPath))
@@ -190,7 +230,17 @@ async function create() {
               <input v-model.number="f.sizeGiB" type="number" min="1" class="input num">
             </div>
           </div>
-          <input v-if="f.storageType === 'existing'" v-model="f.existingPath" class="input mono mt-8" placeholder="/var/lib/libvirt/images/disk.qcow2">
+          <div v-if="f.storageType === 'existing'" class="stack mt-8" style="--gap: 8px">
+            <div class="row">
+              <select v-model="volPool" class="select select--sm" style="width: 150px"><option v-for="p in pools" :key="p.name" :value="p.name">{{ p.name }}</option></select>
+              <select v-model="f.existingPath" class="select select--sm grow">
+                <option value="" disabled>{{ vols.length ? 'Choose a disk image' : 'No disk images in this pool' }}</option>
+                <option v-for="v in vols" :key="v.path" :value="v.path">{{ v.name }} · {{ bytes(v.capacity) }}</option>
+              </select>
+            </div>
+            <input v-model="f.existingPath" class="input mono input--sm" placeholder="/var/lib/libvirt/images/disk.qcow2">
+          </div>
+          <button class="btn btn--sm mt-8" style="align-self: flex-start" @click="openQcow"><Icon name="plus" :size="13" />Create qcow2…</button>
         </div>
       </div>
 
@@ -253,6 +303,20 @@ async function create() {
     <template #foot>
       <button class="btn" :disabled="creating" @click="emit('close')">Cancel</button>
       <button class="btn btn--primary" :disabled="!valid || creating" @click="create"><span v-if="creating" class="spin" />{{ f.start ? 'Create and run' : 'Create' }}</button>
+    </template>
+  </Modal>
+
+  <Modal :open="qcowOpen" title="Create disk image" :width="480" @close="qcowOpen = false">
+    <div class="form-grid">
+      <div class="field"><label>Pool</label><select v-model="qcow.pool" class="select"><option v-for="p in pools" :key="p.name" :value="p.name">{{ p.name }} · {{ bytes(p.available) }} free</option></select></div>
+      <div class="field"><label>Format</label><select v-model="qcow.format" class="select"><option value="qcow2">qcow2 (thin, snapshots)</option><option value="raw">raw</option></select></div>
+      <div class="field full"><label>File name</label><input v-model="qcow.name" class="input mono" placeholder="test1.qcow2"><span v-if="qcowName" class="hint">Creates <code>{{ qcowName }}</code></span></div>
+      <div class="field"><label>Size (GiB)</label><input v-model.number="qcow.sizeGiB" type="number" min="1" class="input num"></div>
+    </div>
+    <p class="t3 small mt-16">The new image is selected as this VM's disk.</p>
+    <template #foot>
+      <button class="btn" @click="qcowOpen = false">Cancel</button>
+      <button class="btn btn--primary" :disabled="!qcow.pool || !qcowName || qcowBusy" @click="createQcow"><span v-if="qcowBusy" class="spin" />Create</button>
     </template>
   </Modal>
 </template>
