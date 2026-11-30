@@ -147,6 +147,8 @@ const fmtBytes = (v: number) => bytes(v)
     </div>
   </template>
 
+  <ExposedRoutes :node-id="nodeId" />
+
   <section class="section">
     <div class="section-head"><h2 class="section-title">Virtual machine binding</h2></div>
     <div class="card row-wrap between">

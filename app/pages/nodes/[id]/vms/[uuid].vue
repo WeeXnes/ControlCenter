@@ -254,6 +254,7 @@ watch(detail, (d) => { if (d && !d.hasVnc && d.hasSerial) consoleMode.value = 's
         <div class="card"><LineChart :points="points" :series="[{ key: 'mem', label: 'Memory used', color: 'var(--c-mem)' }]" :max="vm.memory" :format="(v) => bytes(v)" :animate-key="range" :height="160" /></div>
         <div class="card"><LineChart :points="points" :series="[{ key: 'dr', label: 'Read', color: 'var(--c-disk)' }, { key: 'dw', label: 'Write', color: 'var(--c-mem)' }]" :format="(v) => byteRate(v)" :animate-key="range" :height="160" /></div>
       </div>
+      <ExposedRoutes :vm-host="nodeId" :vm-uuid="uuid" />
       <div class="grid grid-2 section">
         <div class="card">
           <h3 class="section-title" style="margin-bottom: 14px">Configuration</h3>

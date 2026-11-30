@@ -1,10 +1,12 @@
 <script setup lang="ts">
 const props = defineProps<{ nodeId: string }>()
+const { state } = useLive()
+const hasUfw = computed(() => !!state.nodes[props.nodeId]?.capabilities?.ufw)
 const { confirm } = useUi()
 const { busy, run } = useAction()
 const st = ref<any>(null)
 async function load() { st.value = await rpc(props.nodeId, 'fw.status').catch((e) => ({ error: e.message })) }
-onMounted(load)
+onMounted(() => { if (!hasUfw.value) load() })
 
 const zone = ref('')
 watch(st, (s) => { if (s?.zones && !zone.value) zone.value = s.defaultZone })
@@ -32,7 +34,8 @@ async function ufw(action: string, extra: any = {}) {
 </script>
 
 <template>
-  <div>
+  <UfwPanel v-if="hasUfw" :node="nodeId" />
+  <div v-else>
     <div v-if="!st" class="skeleton" style="height: 160px" />
     <div v-else-if="st.error" class="c-bad">{{ st.error }}</div>
     <template v-else>

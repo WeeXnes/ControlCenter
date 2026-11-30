@@ -14,7 +14,7 @@ const crumbs = computed(() => {
     parts.push({ label: 'Nodes', to: '/' })
     parts.push({ label: n?.name || 'Node', to: `/nodes/${id}` })
     const sub = p.split('/')[3]
-    const names: Record<string, string> = { vms: 'Virtual machines', storage: 'Storage', networking: 'Networking', services: 'Services', journal: 'Journal', containers: 'Containers', accounts: 'Accounts', updates: 'Updates', firewall: 'Firewall', terminal: 'Terminal', processes: 'Processes' }
+    const names: Record<string, string> = { vms: 'Virtual machines', storage: 'Storage', networking: 'Networking', services: 'Services', journal: 'Journal', containers: 'Containers', accounts: 'Accounts', updates: 'Updates', firewall: 'Firewall', terminal: 'Terminal', processes: 'Processes', caddy: 'Caddy' }
     if (sub) parts.push({ label: names[sub] || sub, to: p.split('/').length > 4 ? `/nodes/${id}/${sub}` : undefined })
     if (sub === 'vms' && route.params.uuid) {
       const vm = (state.vms[id] || []).find((v: any) => v.uuid === route.params.uuid)
