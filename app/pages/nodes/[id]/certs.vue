@@ -50,6 +50,16 @@ const tone = (t: number) => (days(t) < 0 ? 'bad' : days(t) < 14 ? 'bad' : days(t
 const sitesFor = (path: string) => tlsRefs.value.find((r) => r.cert === path)?.sites || []
 const deployFor = (a: any) => (data.value?.deploys || []).find((d: any) => d.home === a.home && d.domain === a.domain)
 const deployByDest = (path: string) => (data.value?.deploys || []).find((d: any) => d.certPath === path)
+/** Where this exact certificate is already installed (same fingerprint), e.g. by acme.sh --install-cert. */
+function installedAt(a: any): string | null {
+  if (!a.cert) return null
+  const f = (data.value?.files || []).find((x: any) => x.fingerprint === a.cert.fingerprint)
+  return f?.path || a.installCert || null
+}
+/** acme.sh moved the renewal date forward but the certificate didn't change: the renewal never completed. */
+function stuck(a: any) {
+  return !!a.cert && days(a.cert.notAfter) < 30 && !!a.nextRenew && a.nextRenew - Date.now() > 30 * 86400_000
+}
 /** The file Caddy uses for this acme.sh certificate's names (from the Caddyfile or /etc/ssl). */
 function caddyTarget(a: any): { certPath: string; keyPath?: string } | null {
   const names: string[] = a.cert?.sans?.length ? a.cert.sans : [a.domain]
@@ -108,12 +118,17 @@ async function acme(params: any, title: string) {
   // In manual DNS mode, step 1 exits non-zero by design once it has printed the TXT records.
   if (!ok && manual.value?.step === 1 && txtRecords.value.length) toast('Add the TXT records shown, then verify', 'info')
   else toast(ok ? `${title}: done` : `${title}: ${job.result.value?.error || 'failed'}`, ok ? 'ok' : 'bad')
+  const before = params.action === 'finish-manual' ? manual.value?.a?.cert?.fingerprint : null
   await load()
+  if (ok && before) {
+    const now = (data.value?.acme || []).find((x: any) => x.home === params.home && x.domain === params.domain)
+    if (now?.cert?.fingerprint === before) toast('acme.sh finished but the certificate did not change. Check the output.', 'warn', 8000)
+  }
   // A renewed or issued certificate that isn't installed anywhere yet: offer to install it right away.
   if (ok && params.home && (params.domain || params.domains?.[0])) {
     const domain = params.domain || params.domains[0]
     const a = (data.value?.acme || []).find((x: any) => x.home === params.home && x.domain === domain)
-    if (a && !deployFor(a)) {
+    if (a && !deployFor(a) && !installedAt(a)) {
       jobOpen.value = false
       openDeploy(a, caddyTarget(a) || undefined)
     }
@@ -271,7 +286,12 @@ async function saveUpload() {
                 <dt>Last deploy</dt><dd>{{ deployFor(a).lastRun ? ago(deployFor(a).lastRun) : 'never' }} · <span :class="deployFor(a).lastResult?.startsWith('Error') ? 'c-bad' : 't2'">{{ deployFor(a).lastResult }}</span></dd>
               </template>
             </dl>
-            <div v-if="!deployFor(a) && a.cert" class="row small c-warn" style="--gap: 8px">
+            <div v-if="stuck(a)" class="row small c-bad" style="--gap: 8px">
+              <Icon name="alert" :size="13" />
+              <span class="grow">The last renewal didn't complete: acme.sh scheduled the next one for {{ new Date(a.nextRenew).toLocaleDateString() }}, but the certificate is still the {{ days(a.cert.notAfter) < 0 ? 'expired' : 'old' }} one. Click Renew to start over.</span>
+            </div>
+            <div v-if="!deployFor(a) && a.cert && installedAt(a)" class="small t3">Installed at <span class="mono">{{ installedAt(a) }}</span>{{ a.reloadCmd ? ' by acme.sh itself' : '' }}.</div>
+            <div v-else-if="!deployFor(a) && a.cert" class="row small c-warn" style="--gap: 8px">
               <Icon name="alert" :size="13" />
               <span class="grow">Not installed for Caddy{{ caddyTarget(a) ? `, which uses ${caddyTarget(a)!.certPath}` : '' }}.</span>
               <button class="btn btn--sm" @click="openDeploy(a, caddyTarget(a) || undefined)">Install</button>
