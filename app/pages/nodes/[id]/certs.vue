@@ -159,7 +159,29 @@ const txtRecords = computed(() => {
   while ((m = rx.exec(job.output.value))) recs.push({ name: m[1]!, value: m[2]! })
   return recs
 })
+// Live check of the TXT records through public DNS, so a manual order is only verified once the
+// CA will actually see them (a failed check burns the order and changes the values).
+const dns = ref<{ seen: string[]; checkedAt: number; error?: string } | null>(null)
+let dnsTimer: any = null
+async function checkDns() {
+  const name = txtRecords.value[0]?.name
+  if (!name) return
+  try {
+    const r = await rpc(props.nodeId, 'certs.dnsTxt', { name })
+    // A value counts once both public resolvers return it.
+    const seen = (r.cloudflare || []).filter((v: string) => (r.google || []).includes(v))
+    dns.value = { seen, checkedAt: Date.now(), error: r.cloudflareError || r.googleError }
+  } catch (e: any) { dns.value = { seen: [], checkedAt: Date.now(), error: e.message } }
+}
+const allVisible = computed(() => txtRecords.value.length > 0 && txtRecords.value.every((r) => dns.value?.seen.includes(r.value)))
+watch(() => manual.value?.step === 1 && txtRecords.value.length > 0 && !job.running.value, (on) => {
+  clearInterval(dnsTimer)
+  dns.value = null
+  if (on) { checkDns(); dnsTimer = setInterval(checkDns, 10_000) }
+})
+onBeforeUnmount(() => clearInterval(dnsTimer))
 function finishManual() {
+  clearInterval(dnsTimer)
   const { a, server } = manual.value!
   manual.value = { a, step: 2, server }
   acme({ action: 'finish-manual', home: a.home, domain: a.domain, ecc: a.ecc, server }, `Renew ${a.domain} (step 2: verify)`)
@@ -332,12 +354,23 @@ async function saveUpload() {
         </div>
         <div v-if="manual && txtRecords.length && manual.step === 1" class="card stack" style="--gap: 10px">
           <div class="t1">Add these DNS TXT records at your DNS provider</div>
+          <p class="t3 small">{{ txtRecords.length > 1 ? `${txtRecords.length} TXT records with the same name, one per value.` : 'One TXT record.' }} Remove older <code>_acme-challenge</code> values.</p>
           <div v-for="r in txtRecords" :key="r.value" class="stack" style="--gap: 4px">
             <div class="row"><span class="micro" style="width: 50px">Name</span><code class="grow">{{ r.name }}</code><Copy :text="r.name" /></div>
-            <div class="row"><span class="micro" style="width: 50px">Value</span><code class="grow">{{ r.value }}</code><Copy :text="r.value" /></div>
+            <div class="row">
+              <span class="micro" style="width: 50px">Value</span><code class="grow">{{ r.value }}</code><Copy :text="r.value" />
+              <StatusDot :tone="dns?.seen.includes(r.value) ? 'ok' : 'warn'" :pulse="!dns?.seen.includes(r.value)" :label="dns?.seen.includes(r.value) ? 'visible' : 'not visible yet'" />
+            </div>
           </div>
-          <p class="t3 small">Wait a minute or two for DNS to update, then verify. Check with <code>dig TXT {{ txtRecords[0]?.name }}</code>.</p>
-          <button class="btn btn--primary" style="align-self: flex-start" :disabled="job.running.value" @click="finishManual">I've added them, verify &amp; finish</button>
+          <p class="t3 small">
+            Checking public DNS (Cloudflare and Google) every 10 s{{ dns ? `, last ${ago(dns.checkedAt)}` : '' }}.
+            <span v-if="dns?.error" class="c-warn">{{ dns.error }}</span>
+          </p>
+          <div class="row">
+            <button class="btn btn--primary" :disabled="job.running.value || !allVisible" @click="finishManual">{{ allVisible ? 'Records are live, verify & finish' : 'Waiting for DNS…' }}</button>
+            <button v-if="!allVisible" class="text-btn small" :disabled="job.running.value" @click="finishManual">verify anyway</button>
+          </div>
+          <p v-if="!allVisible" class="t3 small">If the CA checks before the records are visible, the order fails and you'd get new values.</p>
         </div>
         <pre ref="out" class="codebox" style="max-height: 60vh; overflow: auto">{{ job.output.value || 'Starting acme.sh…' }}</pre>
       </div>

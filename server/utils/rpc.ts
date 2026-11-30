@@ -10,7 +10,7 @@ export const READ_METHODS: Record<string, number> = {
   'storage.overview': 30, 'storage.smart': 45,
   'ctr.list': 30, 'ctr.images': 30, 'ctr.inspect': 20, 'ctr.logs': 30,
   'users.list': 20, 'users.keys': 15, 'users.sessions': 15,
-  'updates.check': 400, 'fw.status': 30, 'ufw.status': 30, 'certs.list': 60,
+  'updates.check': 400, 'fw.status': 30, 'ufw.status': 30, 'certs.list': 60, 'certs.dnsTxt': 20,
   'caddy.status': 30, 'caddy.config': 20, 'caddy.validate': 90, 'caddy.fmt': 30, 'caddy.backups': 15, 'caddy.logs': 15, 'caddy.logTail': 30, 'logs.resolve': 60, 'fs.list': 15,
 }
 
