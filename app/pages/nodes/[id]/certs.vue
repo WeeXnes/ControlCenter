@@ -88,7 +88,9 @@ async function acme(params: any, title: string) {
   jobTitle.value = title
   jobOpen.value = true
   const ok = await job.start(props.nodeId, 'certs.acme', params)
-  toast(ok ? `${title}: done` : `${title}: ${job.result.value?.error || 'failed'}`, ok ? 'ok' : 'bad')
+  // In manual DNS mode, step 1 exits non-zero by design once it has printed the TXT records.
+  if (!ok && manual.value?.step === 1 && txtRecords.value.length) toast('Add the TXT records shown, then verify', 'info')
+  else toast(ok ? `${title}: done` : `${title}: ${job.result.value?.error || 'failed'}`, ok ? 'ok' : 'bad')
   load()
 }
 function renew(a: any, force = false) {
@@ -253,6 +255,7 @@ async function saveUpload() {
       <div class="stack">
         <div class="row" style="--gap: 10px">
           <span v-if="job.running.value" class="spin" />
+          <StatusDot v-else-if="manual?.step === 1 && txtRecords.length" tone="warn" label="waiting for your DNS records" />
           <StatusDot v-else :tone="job.result.value?.ok ? 'ok' : 'bad'" :label="job.result.value?.ok ? 'finished' : job.result.value?.error || 'failed'" />
         </div>
         <div v-if="manual && txtRecords.length && manual.step === 1" class="card stack" style="--gap: 10px">
