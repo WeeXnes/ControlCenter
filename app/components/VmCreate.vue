@@ -56,8 +56,13 @@ async function load() {
     isos.value = iso
     pools.value = p.filter((x: any) => x.state === 'running')
     networks.value = n
-    if (pools.value.length && !pools.value.find((x) => x.name === f.pool)) f.pool = pools.value[0].name
-    if (networks.value.length && !networks.value.find((x: any) => x.name === f.netSource)) f.netSource = networks.value[0].name
+    // Disks go to a pool meant for disks (QCOW, then default), never the ISO pool if avoidable.
+    const diskPool = pools.value.find((x) => x.name === 'QCOW') || pools.value.find((x) => x.name === 'default') || pools.value.find((x) => !/iso/i.test(x.name)) || pools.value[0]
+    if (diskPool) f.pool = diskPool.name
+    // VMs go onto the LAN by default when a bridged network exists (e.g. "lan" on virtbr0).
+    const bridged = networks.value.find((n: any) => n.forward === 'bridge' && n.active)
+    const net = bridged || networks.value.find((n: any) => n.name === f.netSource) || networks.value[0]
+    if (net) { f.netType = 'network'; f.netSource = net.name }
     if (!networks.value.length && bridges.value.length) { f.netType = 'bridge'; f.netSource = bridges.value[0] }
     if (c?.uefi) f.firmware = 'uefi'
   } finally {
